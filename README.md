@@ -42,3 +42,12 @@ content-type: application/json
 ## Swagger UI
 
 ![Swagger UI Screenshot](swagger.png)
+
+
+# SQLite Persistence (Week 3 — A2)
+
+- **Why SQLite:** Lightweight, serverless single-file database (`tasks.db`) built into Python (`sqlite3`) that requires zero setup while persisting tasks across server restarts.
+- **Database File Location:** `tasks.db` is created automatically in the project root on startup and is listed in `.gitignore` so every fresh clone starts cleanly with 3 seeded tasks.
+- **Run Command:**
+  ```bash
+  python -m uvicorn main:app --reload
