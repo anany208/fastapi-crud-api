@@ -1,32 +1,34 @@
-import sqlite3
+import os
+import psycopg
+from psycopg.rows import dict_row
+from dotenv import load_dotenv
 
-DB_NAME = "tasks.db"
+load_dotenv()
+DATABASE_URL = os.getenv("DATABASE_URL")
+
 
 def get_connection():
-    conn = sqlite3.connect(DB_NAME)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
 
 def init_db():
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS tasks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            done INTEGER NOT NULL DEFAULT 0
-        )
-    """)
-    cursor.execute("SELECT COUNT(*) FROM tasks")
-    count = cursor.fetchone()[0]
-    if count == 0:
-        seed_tasks = [
-            ("Set up FastAPI server", 1),
-            ("Connect CRUD API to SQLite", 0),
-            ("Push Stage commits to GitHub", 0),
-        ]
-        cursor.executemany(
-            "INSERT INTO tasks (title, done) VALUES (?, ?)", seed_tasks
-        )
-    conn.commit()
-    conn.close()
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id SERIAL PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    done BOOLEAN NOT NULL DEFAULT FALSE
+                )
+            """)
+            cur.execute("SELECT COUNT(*) AS count FROM tasks")
+            if cur.fetchone()["count"] == 0:
+                seed_tasks = [
+                    ("Set up FastAPI server", True),
+                    ("Connect CRUD API to Postgres", False),
+                    ("Containerize stack with Docker Compose", False),
+                ]
+                cur.executemany(
+                    "INSERT INTO tasks (title, done) VALUES (%s, %s)", seed_tasks
+                )
+        conn.commit()
