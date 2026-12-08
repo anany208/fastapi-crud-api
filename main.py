@@ -7,6 +7,7 @@ from database import get_connection, init_db
 app = FastAPI(title="Task API", version="1.0")
 init_db()
 
+
 class TaskCreate(BaseModel):
     title: str = ""
 
@@ -14,13 +15,6 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
     title: str | None = None
     done: bool | None = None
-
-
-tasks = [
-    {"id": 1, "title": "Set up FastAPI server", "done": True},
-    {"id": 2, "title": "Build CRUD endpoints", "done": False},
-    {"id": 3, "title": "Push project to GitHub", "done": False},
-]
 
 
 @app.get("/", summary="API overview")
@@ -35,47 +29,84 @@ def health():
 
 @app.get("/tasks", summary="List all tasks")
 def get_tasks():
-    return tasks
+    conn = get_connection()
+    rows = conn.execute("SELECT id, title, done FROM tasks").fetchall()
+    conn.close()
+    return [{"id": r["id"], "title": r["title"], "done": bool(r["done"])} for r in rows]
 
 
 @app.get("/tasks/{task_id}", summary="Get a single task by ID")
 def get_task(task_id: int):
-    for task in tasks:
-        if task["id"] == task_id:
-            return task
-    return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT id, title, done FROM tasks WHERE id = ?", (task_id,)
+    ).fetchone()
+    conn.close()
+    if not row:
+        return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
+    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
 
 
 @app.post("/tasks", summary="Create a new task")
 def create_task(payload: TaskCreate):
     if not payload.title or not payload.title.strip():
-        return JSONResponse(status_code=400, content={"error": "Field 'title' is required and cannot be empty"})
-    next_id = max((t["id"] for t in tasks), default=0) + 1
-    new_task = {"id": next_id, "title": payload.title.strip(), "done": False}
-    tasks.append(new_task)
-    return JSONResponse(status_code=201, content=new_task)
+        return JSONResponse(
+            status_code=400, content={"error": "Field 'title' is required and cannot be empty"}
+        )
+    clean_title = payload.title.strip()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO tasks (title, done) VALUES (?, ?)", (clean_title, 0))
+    new_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return JSONResponse(
+        status_code=201, content={"id": new_id, "title": clean_title, "done": False}
+    )
 
 
 @app.put("/tasks/{task_id}", summary="Update an existing task")
 def update_task(task_id: int, payload: TaskUpdate):
-    target = next((t for t in tasks if t["id"] == task_id), None)
-    if target is None:
-        return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
     if payload.title is None and payload.done is None:
-        return JSONResponse(status_code=400, content={"error": "Provide at least 'title' or 'done'"})
-    if payload.title is not None:
-        if not payload.title.strip():
-            return JSONResponse(status_code=400, content={"error": "Field 'title' cannot be empty"})
-        target["title"] = payload.title.strip()
-    if payload.done is not None:
-        target["done"] = payload.done
-    return target
+        return JSONResponse(
+            status_code=400, content={"error": "Provide at least 'title' or 'done'"}
+        )
+    if payload.title is not None and not payload.title.strip():
+        return JSONResponse(
+            status_code=400, content={"error": "Field 'title' cannot be empty"}
+        )
+
+    conn = get_connection()
+    existing = conn.execute(
+        "SELECT id, title, done FROM tasks WHERE id = ?", (task_id,)
+    ).fetchone()
+    if not existing:
+        conn.close()
+        return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
+
+    new_title = payload.title.strip(
+    ) if payload.title is not None else existing["title"]
+    new_done = int(
+        payload.done) if payload.done is not None else existing["done"]
+
+    conn.execute(
+        "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
+        (new_title, new_done, task_id),
+    )
+    conn.commit()
+    conn.close()
+    return {"id": task_id, "title": new_title, "done": bool(new_done)}
 
 
 @app.delete("/tasks/{task_id}", summary="Delete a task")
 def delete_task(task_id: int):
-    for i, task in enumerate(tasks):
-        if task["id"] == task_id:
-            tasks.pop(i)
-            return Response(status_code=204)
-    return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    deleted = cursor.rowcount
+    conn.commit()
+    conn.close()
+    if deleted == 0:
+        return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
+    return Response(status_code=204)
