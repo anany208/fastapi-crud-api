@@ -1,9 +1,11 @@
 from fastapi import FastAPI, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from database import get_connection, init_db
+
 
 app = FastAPI(title="Task API", version="1.0")
-
+init_db()
 
 class TaskCreate(BaseModel):
     title: str = ""
