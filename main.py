@@ -29,22 +29,19 @@ def health():
 
 @app.get("/tasks", summary="List all tasks")
 def get_tasks():
-    conn = get_connection()
-    rows = conn.execute("SELECT id, title, done FROM tasks").fetchall()
-    conn.close()
-    return [{"id": r["id"], "title": r["title"], "done": bool(r["done"])} for r in rows]
+    with get_connection() as conn:
+        return conn.execute("SELECT id, title, done FROM tasks ORDER BY id").fetchall()
 
 
 @app.get("/tasks/{task_id}", summary="Get a single task by ID")
 def get_task(task_id: int):
-    conn = get_connection()
-    row = conn.execute(
-        "SELECT id, title, done FROM tasks WHERE id = ?", (task_id,)
-    ).fetchone()
-    conn.close()
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, title, done FROM tasks WHERE id = %s", (task_id,)
+        ).fetchone()
     if not row:
         return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
-    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+    return row
 
 
 @app.post("/tasks", summary="Create a new task")
@@ -53,17 +50,13 @@ def create_task(payload: TaskCreate):
         return JSONResponse(
             status_code=400, content={"error": "Field 'title' is required and cannot be empty"}
         )
-    clean_title = payload.title.strip()
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO tasks (title, done) VALUES (?, ?)", (clean_title, 0))
-    new_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return JSONResponse(
-        status_code=201, content={"id": new_id, "title": clean_title, "done": False}
-    )
+    with get_connection() as conn:
+        new_task = conn.execute(
+            "INSERT INTO tasks (title, done) VALUES (%s, %s) RETURNING id, title, done",
+            (payload.title.strip(), False),
+        ).fetchone()
+        conn.commit()
+    return JSONResponse(status_code=201, content=new_task)
 
 
 @app.put("/tasks/{task_id}", summary="Update an existing task")
@@ -77,36 +70,29 @@ def update_task(task_id: int, payload: TaskUpdate):
             status_code=400, content={"error": "Field 'title' cannot be empty"}
         )
 
-    conn = get_connection()
-    existing = conn.execute(
-        "SELECT id, title, done FROM tasks WHERE id = ?", (task_id,)
-    ).fetchone()
-    if not existing:
-        conn.close()
-        return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id, title, done FROM tasks WHERE id = %s", (task_id,)
+        ).fetchone()
+        if not existing:
+            return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
 
-    new_title = payload.title.strip(
-    ) if payload.title is not None else existing["title"]
-    new_done = int(
-        payload.done) if payload.done is not None else existing["done"]
-
-    conn.execute(
-        "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
-        (new_title, new_done, task_id),
-    )
-    conn.commit()
-    conn.close()
-    return {"id": task_id, "title": new_title, "done": bool(new_done)}
+        new_title = payload.title.strip(
+        ) if payload.title is not None else existing["title"]
+        new_done = payload.done if payload.done is not None else existing["done"]
+        updated = conn.execute(
+            "UPDATE tasks SET title = %s, done = %s WHERE id = %s RETURNING id, title, done",
+            (new_title, new_done, task_id),
+        ).fetchone()
+        conn.commit()
+    return updated
 
 
 @app.delete("/tasks/{task_id}", summary="Delete a task")
 def delete_task(task_id: int):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-    deleted = cursor.rowcount
-    conn.commit()
-    conn.close()
-    if deleted == 0:
+    with get_connection() as conn:
+        cur = conn.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+        conn.commit()
+    if cur.rowcount == 0:
         return JSONResponse(status_code=404, content={"error": f"Task {task_id} not found"})
     return Response(status_code=204)
